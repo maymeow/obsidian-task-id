@@ -1,6 +1,6 @@
 {
   "name": "obsidian-task-id",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Automatically assign unique, Tasks-compatible 🆔 IDs to Markdown tasks (e.g. for Morgen.so sync).",
   "main": "main.js",
   "private": true,
