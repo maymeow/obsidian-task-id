@@ -74,3 +74,45 @@ describe("vault scan", () => {
     expect(notices).toContainEqual(expect.stringContaining("could not read 1 file(s)"));
   });
 });
+
+describe("vault generation", () => {
+  it("does not write into an editor that switched to another file meanwhile", async () => {
+    const files = [{ path: "closed.md" }, { path: "open.md" }];
+    const commands = new Map<string, () => void>();
+    const transaction = vi.fn();
+    const editor = { getValue: () => "- [ ] task", transaction };
+    let shown = files[1];
+    const processed: string[] = [];
+    let finished = false;
+    const plugin = {
+      settings: { ...DEFAULT_SETTINGS, confirmBulk: false },
+      ensureIndexReady: () => true,
+      beginBulk: () => true,
+      endBulk: () => {
+        finished = true;
+      },
+      nextId: () => "id001",
+      addCommand: (c: { id: string; callback?: () => void }) => c.callback && commands.set(c.id, c.callback),
+      app: {
+        workspace: { getLeavesOfType: () => [{ view: new FakeMarkdownView(shown, editor) }] },
+        vault: {
+          getMarkdownFiles: () => files,
+          cachedRead: async () => "- [ ] task",
+          process: async (file: { path: string }, change: (data: string) => string) => {
+            processed.push(file.path);
+            change("- [ ] task");
+            // The user opens another file in the same leaf while this one is written.
+            shown = { path: "other.md" };
+          },
+        },
+      },
+    };
+    registerCommands(plugin as unknown as TaskIdPlugin);
+
+    commands.get("generate-missing-ids-vault")?.();
+
+    await vi.waitFor(() => expect(finished).toBe(true));
+    expect(transaction).not.toHaveBeenCalled();
+    expect(processed).toEqual(["closed.md", "open.md"]);
+  });
+});

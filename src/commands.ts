@@ -207,7 +207,6 @@ async function generateForVault(plugin: TaskIdPlugin): Promise<void> {
 }
 
 async function applyToFiles(plugin: TaskIdPlugin, files: TFile[]): Promise<void> {
-  const editors = openSourceEditors(plugin);
   const eligible = (t: Parameters<typeof needsId>[0]) => needsId(t, plugin.settings);
   const nextId = () => plugin.nextId();
   let added = 0;
@@ -216,7 +215,8 @@ async function applyToFiles(plugin: TaskIdPlugin, files: TFile[]): Promise<void>
   for (const file of files) {
     if (!isPathIncluded(file.path, plugin.settings)) continue;
     try {
-      const editor = editors.get(file.path);
+      // Looked up per file: a leaf can switch to another file while earlier files are processed.
+      const editor = openSourceEditors(plugin).get(file.path);
       if (editor) {
         // Open files are edited through the editor so undo and cursor position are preserved.
         const insertions = planInsertions(editor.getValue(), eligible, nextId);
