@@ -209,15 +209,21 @@ describe("TaskObserver", () => {
     expect(editor.dispatched).toHaveLength(1);
   });
 
-  it("tracks a line once after a deletion joins it with another", () => {
+  it("still tracks new lines after thousands of joined lines", () => {
     const file = makeFile("Work/note.md");
-    const editor = makeEditor("first", () => file);
+    const editor = makeEditor("", () => file);
     const observer = new TaskObserver(editor.view, makeHost({ trigger: "save" }));
 
-    observer.update(editor.type("\nsecond"));
-    // Remove the line break, so the start of the second line ends up mid-line.
-    observer.update(editor.remove(5, 6));
+    observer.update(editor.type("first"));
+    // Each join moves the start of the removed line into the middle of the first one.
+    for (let i = 0; i < 5001; i++) {
+      observer.update(editor.type("\nx"));
+      const end = editor.view.state.doc.length;
+      observer.update(editor.remove(end - 2, end - 1));
+    }
+    observer.update(editor.type("\n- [ ] task"));
+    observer.flush(true);
 
-    expect((observer as unknown as { dirty: Set<number> }).dirty).toEqual(new Set([0]));
+    expect(editor.dispatched).toHaveLength(1);
   });
 });
