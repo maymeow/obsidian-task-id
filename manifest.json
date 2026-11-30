@@ -1,7 +1,7 @@
 {
   "id": "task-id",
   "name": "Task ID",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minAppVersion": "1.4.0",
   "description": "Automatically assign unique, Tasks-compatible IDs to Markdown tasks, for example for Morgen.so sync.",
   "author": "MayMeow",
