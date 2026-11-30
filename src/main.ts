@@ -44,7 +44,8 @@ export default class TaskIdPlugin extends Plugin implements ObserverHost {
   }
 
   async saveSettings(): Promise<void> {
-    this.settings = normalizeSettings(this.settings);
+    // Normalize in place: the settings tab and the editor observer hold references to this object.
+    Object.assign(this.settings, normalizeSettings(this.settings));
     await this.saveData(this.settings);
   }
 
