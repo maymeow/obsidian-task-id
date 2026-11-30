@@ -82,18 +82,21 @@ export class TaskObserver implements PluginValue {
     if (update.docChanged) {
       for (const tr of update.transactions) {
         if (!tr.docChanged) continue;
-        this.dirty = this.dirty.map((pos) => tr.changes.mapPos(pos, -1));
+        // A set, so repeated edits of one line cannot use up MAX_DIRTY_LINES.
+        const dirty = new Set(this.dirty.map((pos) => tr.changes.mapPos(pos, -1)));
+        this.dirty = [...dirty];
         if (tr.annotation(taskIdAnnotation) || !isLocalEdit(tr)) continue;
         userEdited = true;
         const doc = tr.state.doc;
         tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
           let line = doc.lineAt(fromB);
-          while (this.dirty.length < MAX_DIRTY_LINES) {
-            this.dirty.push(line.from);
+          while (dirty.size < MAX_DIRTY_LINES) {
+            dirty.add(line.from);
             if (line.to >= toB || line.number >= doc.lines) break;
             line = doc.line(line.number + 1);
           }
         });
+        this.dirty = [...dirty];
       }
     }
 

@@ -192,4 +192,17 @@ describe("TaskObserver", () => {
     const head = state.selection.main.head;
     expect(`${state.sliceDoc(0, head)}|${state.sliceDoc(head)}`).toBe(expected);
   });
+
+  it("still tracks new lines after thousands of edits to one line", () => {
+    const file = makeFile("Work/note.md");
+    const editor = makeEditor("prose", () => file);
+    const observer = new TaskObserver(editor.view, makeHost({ trigger: "save" }));
+
+    // More keystrokes than the limit on tracked lines.
+    for (let i = 0; i < 5001; i++) observer.update(editor.type("a"));
+    observer.update(editor.type("\n- [ ] task"));
+    observer.flush(true);
+
+    expect(editor.dispatched).toHaveLength(1);
+  });
 });
