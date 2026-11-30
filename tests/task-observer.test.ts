@@ -2,7 +2,7 @@ import { EditorState, type Transaction, type TransactionSpec } from "@codemirror
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { TFile } from "obsidian";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TaskObserver, type ObserverHost } from "../src/editor/task-observer";
+import { MAX_DIRTY_LINES, TaskObserver, type ObserverHost } from "../src/editor/task-observer";
 import { DEFAULT_SETTINGS, type TaskIdSettings } from "../src/types";
 
 vi.mock("obsidian", () => ({ editorInfoField: "editorInfoField" }));
@@ -202,7 +202,7 @@ describe("TaskObserver", () => {
     const observer = new TaskObserver(editor.view, makeHost({ trigger: "save" }));
 
     // More keystrokes than the limit on tracked lines.
-    for (let i = 0; i < 5001; i++) observer.update(editor.type("a"));
+    for (let i = 0; i <= MAX_DIRTY_LINES; i++) observer.update(editor.type("a"));
     observer.update(editor.type("\n- [ ] task"));
     observer.flush(true);
 
@@ -216,7 +216,7 @@ describe("TaskObserver", () => {
 
     observer.update(editor.type("first"));
     // Each join moves the start of the removed line into the middle of the first one.
-    for (let i = 0; i < 5001; i++) {
+    for (let i = 0; i <= MAX_DIRTY_LINES; i++) {
       observer.update(editor.type("\nx"));
       const end = editor.view.state.doc.length;
       observer.update(editor.remove(end - 2, end - 1));

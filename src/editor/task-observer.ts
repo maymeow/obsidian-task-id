@@ -17,7 +17,7 @@ import type { TaskIdSettings } from "../types";
 export const taskIdAnnotation = Annotation.define<boolean>();
 
 /** Upper bound on tracked lines, e.g. after pasting a very large block. */
-const MAX_DIRTY_LINES = 5000;
+export const MAX_DIRTY_LINES = 5000;
 
 export interface ObserverHost {
   readonly settings: TaskIdSettings;
