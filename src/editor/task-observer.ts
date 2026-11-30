@@ -1,5 +1,12 @@
 import { isolateHistory } from "@codemirror/commands";
-import { Annotation, type ChangeSpec, type Extension, Transaction } from "@codemirror/state";
+import {
+  Annotation,
+  type ChangeSpec,
+  type EditorSelection,
+  type Extension,
+  type Line,
+  Transaction,
+} from "@codemirror/state";
 import { EditorView, type PluginValue, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { editorInfoField, type TFile } from "obsidian";
 import { analyzeDocument, formatIdSuffix } from "../services/task-parser";
@@ -177,7 +184,7 @@ export class TaskObserver implements PluginValue {
     for (const lineNo of ready) {
       const task = tasksByLine.get(lineNo);
       if (!task || !needsId(task, settings)) continue;
-      changes.push({ from: doc.line(lineNo).from + task.insertAt, insert: formatIdSuffix(this.host.nextId()) });
+      changes.push(idInsertion(doc.line(lineNo), task.insertAt, state.selection, this.host.nextId()));
     }
     if (changes.length === 0) return;
 
@@ -188,6 +195,20 @@ export class TaskObserver implements PluginValue {
       annotations: [taskIdAnnotation.of(true), Transaction.userEvent.of("taskid"), isolateHistory.of("full")],
     });
   }
+}
+
+/**
+ * Places the ID at `insertAt`. If a cursor or selection ends in the whitespace that
+ * follows that offset, the ID goes after it instead, so the cursor is not pushed
+ * behind the ID and the typed space still separates the next word.
+ */
+function idInsertion(line: Line, insertAt: number, selection: EditorSelection, id: string): ChangeSpec {
+  const start = line.from + insertAt;
+  const end = start + /^\s*/.exec(line.text.slice(insertAt))![0].length;
+  const from = Math.max(start, ...selection.ranges.map((r) => r.to).filter((pos) => pos <= end));
+  // Keep a block reference separated if the cursor sits directly in front of it.
+  const separator = from > start && from === end && end < line.to ? " " : "";
+  return { from, insert: formatIdSuffix(id) + separator };
 }
 
 function isLocalEdit(tr: Transaction): boolean {
