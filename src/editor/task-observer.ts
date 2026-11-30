@@ -1,7 +1,7 @@
 import { isolateHistory } from "@codemirror/commands";
 import { Annotation, type ChangeSpec, type Extension, Transaction } from "@codemirror/state";
 import { EditorView, type PluginValue, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { editorInfoField } from "obsidian";
+import { editorInfoField, type TFile } from "obsidian";
 import { analyzeDocument, formatIdSuffix } from "../services/task-parser";
 import { isPathIncluded, needsId } from "../services/vault-processor";
 import type { TaskIdSettings } from "../types";
@@ -30,21 +30,41 @@ export class TaskObserver implements PluginValue {
   private dirty: number[] = [];
   private debounceTimer: number | null = null;
   private flushTimer: number | null = null;
-  private readonly initialPath: string | null;
+  /** Identity of the file currently open in this view. Renaming keeps the same TFile instance. */
+  private file: TFile | null;
 
   constructor(
     readonly view: EditorView,
     private readonly host: ObserverHost,
   ) {
-    this.initialPath = this.filePath;
+    this.file = this.currentFile;
     host.registerObserver(this);
   }
 
   get filePath(): string | null {
-    return this.view.state.field(editorInfoField, false)?.file?.path ?? null;
+    return this.currentFile?.path ?? null;
+  }
+
+  private get currentFile(): TFile | null {
+    return this.view.state.field(editorInfoField, false)?.file ?? null;
+  }
+
+  /**
+   * Keeps the tracked file identity in sync with the editor. A rename or move mutates the
+   * same TFile instance, so processing continues with its new path. Switching to another
+   * file (or no file) discards state that belonged to the previous one.
+   */
+  private syncFile(): void {
+    const file = this.currentFile;
+    if (file === this.file) return;
+    this.clearTimers();
+    this.dirty = [];
+    this.file = file;
   }
 
   update(update: ViewUpdate): void {
+    this.syncFile();
+
     const settings = this.host.settings;
     if (!settings.autoGenerate) {
       this.dirty = [];
@@ -124,6 +144,8 @@ export class TaskObserver implements PluginValue {
    * that hold a cursor are skipped (the user may still be typing there).
    */
   flush(includeCursorLines: boolean): void {
+    this.syncFile();
+
     const settings = this.host.settings;
     if (!settings.autoGenerate || this.dirty.length === 0) return;
     if (this.view.composing) {
@@ -132,7 +154,7 @@ export class TaskObserver implements PluginValue {
     }
 
     const path = this.filePath;
-    if (!path || path !== this.initialPath || !isPathIncluded(path, settings)) {
+    if (!path || !isPathIncluded(path, settings)) {
       this.dirty = [];
       return;
     }
