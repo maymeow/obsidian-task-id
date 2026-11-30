@@ -62,7 +62,7 @@ function normalizeFolderList(value: unknown): string[] {
 export function normalizeSettings(raw: unknown): TaskIdSettings {
   const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const bool = (key: keyof TaskIdSettings): boolean =>
-    typeof data[key] === "boolean" ? (data[key] as boolean) : (DEFAULT_SETTINGS[key] as boolean);
+    typeof data[key] === "boolean" ? data[key] : (DEFAULT_SETTINGS[key] as boolean);
 
   return {
     autoGenerate: bool("autoGenerate"),

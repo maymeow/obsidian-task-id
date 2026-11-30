@@ -8,7 +8,7 @@ import { addMissingIds, isPathIncluded, needsId, planInsertions, scanFile, type 
 export function registerCommands(plugin: TaskIdPlugin): void {
   plugin.addCommand({
     id: "generate-task-id",
-    name: "Generate task ID",
+    name: "Generate ID for current task",
     editorCallback: (editor) => {
       if (!plugin.ensureIndexReady()) return;
       generateForCurrentLine(plugin, editor);

@@ -99,7 +99,6 @@ export class TaskIdSettingTab extends PluginSettingTab {
         sl
           .setLimits(ID_LENGTH_MIN, ID_LENGTH_MAX, 1)
           .setValue(s.idLength)
-          .setDynamicTooltip()
           .onChange(async (v) => {
             s.idLength = v;
             await this.save();
@@ -206,7 +205,7 @@ export class TaskIdSettingTab extends PluginSettingTab {
     }
 
     const actions = card.createDiv({ cls: "task-id-about__actions" });
-    this.linkButton(actions, "github", "GitHub", REPO_URL);
+    this.linkButton(actions, "code", "Source code", REPO_URL);
     this.linkButton(actions, "bug", "Report an issue", `${REPO_URL}/issues`);
     this.linkButton(actions, "file-text", "Changelog", `${REPO_URL}/blob/main/CHANGELOG.md`);
 

@@ -33,7 +33,7 @@ export class ConfirmModal extends Modal {
   }
 
   override onOpen(): void {
-    this.setTitle(this.opts.title);
+    this.titleEl.setText(this.opts.title);
     this.contentEl.createEl("p", { text: this.opts.message });
     if (this.opts.stats) renderStats(this.contentEl, this.opts.stats);
     new Setting(this.contentEl)
@@ -67,7 +67,7 @@ export class StatsModal extends Modal {
   }
 
   override onOpen(): void {
-    this.setTitle(this.title);
+    this.titleEl.setText(this.title);
     renderStats(this.contentEl, this.stats);
     this.contentEl.createEl("p", { cls: "task-id-muted", text: this.note });
   }
@@ -87,7 +87,7 @@ export class DuplicatesModal extends Modal {
 
   override onOpen(): void {
     const { contentEl } = this;
-    this.setTitle("Duplicate task IDs");
+    this.titleEl.setText("Duplicate task IDs");
     if (this.duplicates.size === 0) {
       contentEl.createEl("p", { text: "No duplicate task IDs found." });
       return;

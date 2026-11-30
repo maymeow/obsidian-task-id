@@ -35,6 +35,11 @@ existing ID, and it does not need the Tasks plugin.
 3. In Obsidian, open **Settings → Community plugins**, reload the list and enable
    **Task ID**.
 
+### BRAT
+
+Install the [BRAT](https://github.com/TfTHacker/obsidian42-brat) plugin, choose
+**Add beta plugin** and enter `maymeow/obsidian-task-id`.
+
 ### Community plugins
 
 Not yet available in the community plugin directory.
@@ -76,7 +81,7 @@ you edit the line again.
 
 | Command | What it does |
 | --- | --- |
-| Generate task ID | Adds an ID to the task on the cursor line. Ignores the tag, folder and completed filters. |
+| Generate ID for current task | Adds an ID to the task on the cursor line. Ignores the tag, folder and completed filters. |
 | Generate missing task IDs in current file | Adds IDs to all eligible tasks in the active file. Can be undone. |
 | Generate missing task IDs in vault | Scans the vault, shows a summary and asks for confirmation before changing files. |
 | Preview missing task IDs in vault | Read-only. Shows affected files, tasks without ID, existing IDs and duplicate IDs. |
@@ -133,7 +138,7 @@ few test tasks before you use it on your whole vault.
   before a file is saved, so the ID is written by the next save after the first one.
 - Lines changed by Obsidian commands or other plugins that do not report a CodeMirror user
   input event are not marked as edited (this is what keeps sync changes safe). Use the
-  **Generate task ID** command for those.
+  **Generate ID for current task** command for those.
 - Indented code blocks (four spaces) are not detected, because they cannot be told apart
   from nested list items. Use fenced code blocks for example tasks.
 - Tasks inside Obsidian comments (`%% … %%`) and HTML comments are treated as normal tasks.
