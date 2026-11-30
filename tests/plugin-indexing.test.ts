@@ -21,11 +21,17 @@ interface Internals {
   index: { isTaken(id: string): boolean; fileCount: number };
   reindexTimers: Map<unknown, number>;
   scheduleReindex(file: InstanceType<typeof FakeFile>): void;
+  buildIndex(): Promise<void>;
+  isIndexReady(): boolean;
+  onunload(): void;
 }
 
-function makePlugin(files: InstanceType<typeof FakeFile>[]) {
+function makePlugin(files: InstanceType<typeof FakeFile>[], onRead: () => void = () => undefined) {
   const plugin = new (TaskIdPlugin as unknown as new () => object)() as Internals;
-  const cachedRead = vi.fn(async () => "- [ ] task 🆔 abc123");
+  const cachedRead = vi.fn(async () => {
+    onRead();
+    return "- [ ] task 🆔 abc123";
+  });
   plugin.app = {
     vault: {
       cachedRead,
@@ -33,7 +39,7 @@ function makePlugin(files: InstanceType<typeof FakeFile>[]) {
       getAbstractFileByPath: (path: string) => files.find((f) => f.path === path) ?? null,
     },
   };
-  return { plugin };
+  return { plugin, cachedRead };
 }
 
 beforeEach(() => {
@@ -72,4 +78,14 @@ describe("TaskIdPlugin indexing", () => {
     expect(plugin.index.fileCount).toBe(0);
   });
 
+  it("stops the initial indexing when the plugin is unloaded", async () => {
+    const files = [new FakeFile("a.md"), new FakeFile("b.md")];
+    const { plugin, cachedRead } = makePlugin(files, () => plugin.onunload());
+    Object.assign(plugin, { observers: new Set() });
+
+    await plugin.buildIndex();
+
+    expect(cachedRead).toHaveBeenCalledTimes(1);
+    expect(plugin.isIndexReady()).toBe(false);
+  });
 });

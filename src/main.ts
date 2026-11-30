@@ -17,6 +17,7 @@ export default class TaskIdPlugin extends Plugin implements ObserverHost {
   private readonly index = new IdIndex();
   private indexReady = false;
   private bulkRunning = false;
+  private unloaded = false;
   private readonly observers = new Set<TaskObserver>();
   /** Keyed by file instance, which stays the same when the file is renamed. */
   private readonly reindexTimers = new Map<TFile, number>();
@@ -35,6 +36,7 @@ export default class TaskIdPlugin extends Plugin implements ObserverHost {
   }
 
   override onunload(): void {
+    this.unloaded = true;
     for (const timer of this.reindexTimers.values()) window.clearTimeout(timer);
     this.reindexTimers.clear();
     this.observers.clear();
@@ -93,6 +95,7 @@ export default class TaskIdPlugin extends Plugin implements ObserverHost {
   private async buildIndex(): Promise<void> {
     const files = this.app.vault.getMarkdownFiles();
     for (let i = 0; i < files.length; i++) {
+      if (this.unloaded) return;
       await this.indexFile(files[i]);
       // Yield regularly so a large vault does not block the UI.
       if (i % 50 === 49) await new Promise((r) => window.setTimeout(r, 0));
