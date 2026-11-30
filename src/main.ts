@@ -17,8 +17,10 @@ export default class TaskIdPlugin extends Plugin implements ObserverHost {
   private readonly index = new IdIndex();
   private indexReady = false;
   private bulkRunning = false;
+  private unloaded = false;
   private readonly observers = new Set<TaskObserver>();
-  private readonly reindexTimers = new Map<string, number>();
+  /** Keyed by file instance, which stays the same when the file is renamed. */
+  private readonly reindexTimers = new Map<TFile, number>();
 
   override async onload(): Promise<void> {
     await this.loadSettings();
@@ -34,6 +36,7 @@ export default class TaskIdPlugin extends Plugin implements ObserverHost {
   }
 
   override onunload(): void {
+    this.unloaded = true;
     for (const timer of this.reindexTimers.values()) window.clearTimeout(timer);
     this.reindexTimers.clear();
     this.observers.clear();
@@ -92,6 +95,7 @@ export default class TaskIdPlugin extends Plugin implements ObserverHost {
   private async buildIndex(): Promise<void> {
     const files = this.app.vault.getMarkdownFiles();
     for (let i = 0; i < files.length; i++) {
+      if (this.unloaded) return;
       await this.indexFile(files[i]);
       // Yield regularly so a large vault does not block the UI.
       if (i % 50 === 49) await new Promise((r) => window.setTimeout(r, 0));
@@ -102,20 +106,22 @@ export default class TaskIdPlugin extends Plugin implements ObserverHost {
   private async indexFile(file: TFile): Promise<void> {
     try {
       const text = await this.app.vault.cachedRead(file);
-      // The file may have been deleted or renamed while reading.
-      if (this.app.vault.getAbstractFileByPath(file.path) === file) this.index.setFile(file.path, extractIds(text));
+      // The file may have been deleted or renamed (also to a non-Markdown file) meanwhile.
+      if (isMarkdown(file) && this.app.vault.getAbstractFileByPath(file.path) === file) {
+        this.index.setFile(file.path, extractIds(text));
+      }
     } catch (err) {
       console.error(`Task ID: could not index ${file.path}`, err);
     }
   }
 
   private scheduleReindex(file: TFile): void {
-    const existing = this.reindexTimers.get(file.path);
+    const existing = this.reindexTimers.get(file);
     if (existing !== undefined) window.clearTimeout(existing);
     this.reindexTimers.set(
-      file.path,
+      file,
       window.setTimeout(() => {
-        this.reindexTimers.delete(file.path);
+        this.reindexTimers.delete(file);
         void this.indexFile(file);
       }, REINDEX_DELAY_MS),
     );

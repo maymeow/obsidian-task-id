@@ -102,10 +102,25 @@ function generateForEditor(plugin: TaskIdPlugin, editor: Editor, file: TFile): v
 async function scanVault(plugin: TaskIdPlugin): Promise<{ scans: FileScan[]; files: Map<string, TFile> }> {
   const files = new Map<string, TFile>();
   const scans: FileScan[] = [];
-  for (const file of plugin.app.vault.getMarkdownFiles()) {
-    files.set(file.path, file);
-    scans.push(scanFile(file.path, await plugin.app.vault.cachedRead(file), plugin.settings));
+  const markdownFiles = plugin.app.vault.getMarkdownFiles();
+  let failed = 0;
+  for (let i = 0; i < markdownFiles.length; i++) {
+    const file = markdownFiles[i];
+    try {
+      // Looked up per file: a leaf can switch to another file while this loop is waiting.
+      // An open editor may hold changes that are not saved to disk yet.
+      const editor = openSourceEditors(plugin).get(file.path);
+      const text = editor ? editor.getValue() : await plugin.app.vault.cachedRead(file);
+      files.set(file.path, file);
+      scans.push(scanFile(file.path, text, plugin.settings));
+    } catch (err) {
+      failed++;
+      console.error(`Task ID: could not read ${file.path}`, err);
+    }
+    // Yield regularly so a large vault does not block the UI.
+    if (i % 50 === 49) await new Promise((r) => window.setTimeout(r, 0));
   }
+  if (failed) new Notice(`Task ID: could not read ${failed} file(s), they are not included (see console).`);
   return { scans, files };
 }
 
@@ -192,7 +207,6 @@ async function generateForVault(plugin: TaskIdPlugin): Promise<void> {
 }
 
 async function applyToFiles(plugin: TaskIdPlugin, files: TFile[]): Promise<void> {
-  const editors = openSourceEditors(plugin);
   const eligible = (t: Parameters<typeof needsId>[0]) => needsId(t, plugin.settings);
   const nextId = () => plugin.nextId();
   let added = 0;
@@ -201,7 +215,8 @@ async function applyToFiles(plugin: TaskIdPlugin, files: TFile[]): Promise<void>
   for (const file of files) {
     if (!isPathIncluded(file.path, plugin.settings)) continue;
     try {
-      const editor = editors.get(file.path);
+      // Looked up per file: a leaf can switch to another file while earlier files are processed.
+      const editor = openSourceEditors(plugin).get(file.path);
       if (editor) {
         // Open files are edited through the editor so undo and cursor position are preserved.
         const insertions = planInsertions(editor.getValue(), eligible, nextId);
