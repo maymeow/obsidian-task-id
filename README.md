@@ -74,7 +74,8 @@ issue tracker and a Ko-fi page.
   the next write.
 
 In every mode the cursor stays where it was. If you keep typing on that line, the text
-goes before the ID. You can remove an inserted ID with Undo; it is not added again unless
+goes before the ID. If the cursor is behind a trailing space, the ID is inserted after
+that space. You can remove an inserted ID with Undo; it is not added again unless
 you edit the line again.
 
 ## Commands
@@ -98,7 +99,8 @@ you edit the line again.
 - A task that already contains `🆔`, even a malformed one, is never touched.
 
 The ID is appended at the end of the task text, before trailing whitespace and before a
-block reference (`^block-id`). Nothing else on the line changes.
+block reference (`^block-id`). The exception is automatic generation while the cursor is
+in that whitespace: the ID then goes after the cursor. Nothing else on the line changes.
 
 ## Morgen configuration
 
