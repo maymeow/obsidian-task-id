@@ -1,45 +1,32 @@
-import { EditorSelection, Text } from "@codemirror/state";
+import { EditorState, type Transaction } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { TFile } from "obsidian";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TaskObserver, type ObserverHost } from "../src/editor/task-observer";
-import { DEFAULT_SETTINGS } from "../src/types";
+import { DEFAULT_SETTINGS, type TaskIdSettings } from "../src/types";
 
 vi.mock("obsidian", () => ({ editorInfoField: "editorInfoField" }));
 
-interface ObserverInternals {
-  dirty: number[];
-  debounceTimer: number | null;
-  flushTimer: number | null;
+interface DispatchSpec {
+  changes?: { insert: string }[];
 }
 
-function internals(observer: TaskObserver): ObserverInternals {
-  return observer as unknown as ObserverInternals;
+interface EditorHarness {
+  view: EditorView;
+  dispatched: DispatchSpec[];
+  /** Applies a user typing transaction at the end of the document. */
+  type(text: string): ViewUpdate;
+  /** Applies a full-document replacement with no user event, like an external reload. */
+  replaceAll(text: string): ViewUpdate;
 }
 
 function makeFile(path: string): TFile {
   return { path } as TFile;
 }
 
-function makeView(docText: string, getFile: () => TFile | null) {
-  const doc = Text.of(docText.split("\n"));
-  const dispatched: { changes?: { insert: string }[] }[] = [];
-  const view = {
-    state: {
-      doc,
-      selection: EditorSelection.single(0),
-      field: () => ({ file: getFile() }),
-    },
-    composing: false,
-    hasFocus: true,
-    dispatch: (spec: { changes?: { insert: string }[] }) => dispatched.push(spec),
-  };
-  return { view: view as unknown as EditorView, dispatched };
-}
-
-function makeHost(): ObserverHost & { settings: typeof DEFAULT_SETTINGS } {
+function makeHost(overrides: Partial<TaskIdSettings> = {}): ObserverHost {
   return {
-    settings: { ...DEFAULT_SETTINGS, includedFolders: ["Work"] },
+    settings: { ...DEFAULT_SETTINGS, includedFolders: ["Work"], ...overrides },
     isIndexReady: () => true,
     nextId: () => "id001",
     registerObserver: () => undefined,
@@ -47,62 +34,114 @@ function makeHost(): ObserverHost & { settings: typeof DEFAULT_SETTINGS } {
   };
 }
 
-function noOpUpdate(): ViewUpdate {
-  return { docChanged: false, transactions: [] } as unknown as ViewUpdate;
+/**
+ * Builds a view backed by a real EditorState so transactions exercise the observer's
+ * line-marking and position-mapping code. The Obsidian `editorInfoField` is faked with
+ * a live getter, mirroring how Obsidian keeps the same TFile instance across renames.
+ */
+function makeEditor(initialText: string, getFile: () => TFile | null): EditorHarness {
+  let state = EditorState.create({ doc: initialText });
+  const dispatched: DispatchSpec[] = [];
+
+  const view = {
+    get state() {
+      return {
+        doc: state.doc,
+        selection: state.selection,
+        field: () => ({ file: getFile() }),
+      };
+    },
+    composing: false,
+    hasFocus: true,
+    dispatch: (spec: DispatchSpec) => {
+      dispatched.push(spec);
+    },
+  };
+
+  function apply(tr: Transaction): ViewUpdate {
+    const prevState = state;
+    state = tr.state;
+    return {
+      view,
+      state,
+      prevState,
+      transactions: [tr],
+      docChanged: tr.docChanged,
+      selectionSet: true,
+      focusChanged: false,
+    } as unknown as ViewUpdate;
+  }
+
+  return {
+    view: view as unknown as EditorView,
+    dispatched,
+    type: (text) =>
+      apply(state.update({ changes: { from: state.doc.length, insert: text }, userEvent: "input.type" })),
+    replaceAll: (text) => apply(state.update({ changes: { from: 0, to: state.doc.length, insert: text } })),
+  };
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("TaskObserver", () => {
   it("keeps processing after the open file is renamed", () => {
     const file = makeFile("Work/note.md");
-    const { view, dispatched } = makeView("- [ ] task", () => file);
-    const observer = new TaskObserver(view, makeHost());
-    internals(observer).dirty = [0];
+    const editor = makeEditor("- [ ] task", () => file);
+    const observer = new TaskObserver(editor.view, makeHost({ trigger: "save" }));
+
+    observer.update(editor.type("!"));
 
     // Obsidian renames in place: the TFile instance stays the same, only its path changes.
     file.path = "Work/renamed.md";
     observer.flush(true);
 
-    expect(dispatched).toHaveLength(1);
-    expect(dispatched[0].changes?.[0].insert).toBe(" 🆔 id001");
+    expect(editor.dispatched).toHaveLength(1);
+    expect(editor.dispatched[0].changes?.[0].insert).toBe(" 🆔 id001");
   });
 
   it("discards pending edits and timers when the editor switches to another file", () => {
     const fileA = makeFile("Work/a.md");
     const fileB = makeFile("Work/b.md");
     let current: TFile | null = fileA;
-    const { view, dispatched } = makeView("- [ ] task", () => current);
-    const observer = new TaskObserver(view, makeHost());
-    internals(observer).dirty = [0];
+    const editor = makeEditor("- [ ] task a", () => current);
+    const observer = new TaskObserver(editor.view, makeHost({ trigger: "debounce", debounceMs: 1000 }));
 
     const clearTimeout = vi.fn();
-    vi.stubGlobal("window", { setTimeout: vi.fn(), clearTimeout });
-    internals(observer).debounceTimer = 11;
-    internals(observer).flushTimer = 22;
+    const setTimeout = vi.fn(() => 1);
+    vi.stubGlobal("window", { setTimeout, clearTimeout });
 
+    observer.update(editor.type("!"));
+    expect(setTimeout).toHaveBeenCalledTimes(1);
+
+    // Switching files reloads the document in a transaction without a user event.
     current = fileB;
-    observer.update(noOpUpdate());
+    observer.update(editor.replaceAll("- [ ] task b"));
+    observer.flush(true);
 
-    expect(internals(observer).dirty).toEqual([]);
-    expect(clearTimeout).toHaveBeenCalledWith(11);
-    expect(clearTimeout).toHaveBeenCalledWith(22);
+    expect(clearTimeout).toHaveBeenCalledWith(1);
     expect(observer.filePath).toBe("Work/b.md");
-    expect(dispatched).toHaveLength(0);
-    vi.unstubAllGlobals();
+    expect(editor.dispatched).toHaveLength(0);
   });
 
   it("handles a missing file without throwing or processing", () => {
     let current: TFile | null = null;
-    const { view, dispatched } = makeView("- [ ] task", () => current);
-    const observer = new TaskObserver(view, makeHost());
-    internals(observer).dirty = [0];
+    const editor = makeEditor("- [ ] task", () => current);
+    const observer = new TaskObserver(editor.view, makeHost({ trigger: "save" }));
 
+    // Editing a view without a file marks lines but must not generate an ID.
+    observer.update(editor.type("!"));
     observer.flush(true);
-    expect(internals(observer).dirty).toEqual([]);
+    expect(editor.dispatched).toHaveLength(0);
     expect(observer.filePath).toBeNull();
 
+    // A file becomes available: pending lines from the file-less view must be discarded.
+    observer.update(editor.type("?"));
     current = makeFile("Work/note.md");
-    observer.update(noOpUpdate());
-    expect(internals(observer).dirty).toEqual([]);
-    expect(dispatched).toHaveLength(0);
+    observer.update(editor.replaceAll("- [ ] task"));
+    observer.flush(true);
+
+    expect(editor.dispatched).toHaveLength(0);
   });
 });
