@@ -1,0 +1,11 @@
+{
+  "id": "task-id",
+  "name": "Task ID",
+  "version": "1.0.0",
+  "minAppVersion": "1.4.0",
+  "description": "Automatically assign unique, Tasks-compatible IDs to Markdown tasks, for example for Morgen.so sync.",
+  "author": "MayMeow",
+  "authorUrl": "https://github.com/maymeow",
+  "fundingUrl": "https://ko-fi.com/maymeow",
+  "isDesktopOnly": false
+}

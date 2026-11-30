@@ -1,0 +1,179 @@
+import { isolateHistory } from "@codemirror/commands";
+import { Annotation, type ChangeSpec, type Extension, Transaction } from "@codemirror/state";
+import { EditorView, type PluginValue, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { editorInfoField } from "obsidian";
+import { analyzeDocument, formatIdSuffix } from "../services/task-parser";
+import { isPathIncluded, needsId } from "../services/vault-processor";
+import type { TaskIdSettings } from "../types";
+
+/** Marks transactions created by this plugin so the observer ignores them. */
+export const taskIdAnnotation = Annotation.define<boolean>();
+
+/** Upper bound on tracked lines, e.g. after pasting a very large block. */
+const MAX_DIRTY_LINES = 5000;
+
+export interface ObserverHost {
+  readonly settings: TaskIdSettings;
+  isIndexReady(): boolean;
+  nextId(): string;
+  registerObserver(observer: TaskObserver): void;
+  unregisterObserver(observer: TaskObserver): void;
+}
+
+/**
+ * Tracks lines the user edited locally and appends IDs to tasks on those lines once
+ * the configured trigger fires. Changes that do not come from user input (sync,
+ * external file reloads, other plugins) never mark lines, so they are never processed.
+ */
+export class TaskObserver implements PluginValue {
+  /** Positions (start of line) of locally edited lines in the current document. */
+  private dirty: number[] = [];
+  private debounceTimer: number | null = null;
+  private flushTimer: number | null = null;
+  private readonly initialPath: string | null;
+
+  constructor(
+    readonly view: EditorView,
+    private readonly host: ObserverHost,
+  ) {
+    this.initialPath = this.filePath;
+    host.registerObserver(this);
+  }
+
+  get filePath(): string | null {
+    return this.view.state.field(editorInfoField, false)?.file?.path ?? null;
+  }
+
+  update(update: ViewUpdate): void {
+    const settings = this.host.settings;
+    if (!settings.autoGenerate) {
+      this.dirty = [];
+      return;
+    }
+
+    let userEdited = false;
+    if (update.docChanged) {
+      for (const tr of update.transactions) {
+        if (!tr.docChanged) continue;
+        this.dirty = this.dirty.map((pos) => tr.changes.mapPos(pos, -1));
+        if (tr.annotation(taskIdAnnotation) || !isLocalEdit(tr)) continue;
+        userEdited = true;
+        const doc = tr.state.doc;
+        tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+          let line = doc.lineAt(fromB);
+          while (this.dirty.length < MAX_DIRTY_LINES) {
+            this.dirty.push(line.from);
+            if (line.to >= toB || line.number >= doc.lines) break;
+            line = doc.line(line.number + 1);
+          }
+        });
+      }
+    }
+
+    if (this.dirty.length === 0) return;
+
+    switch (settings.trigger) {
+      case "leave-line":
+        if (update.focusChanged && !this.view.hasFocus) this.scheduleFlush(true);
+        else if (update.selectionSet || update.docChanged) this.scheduleFlush(false);
+        break;
+      case "debounce":
+        if (userEdited) this.restartDebounce(settings.debounceMs);
+        break;
+      case "save":
+        // Flushed by the plugin when the vault reports the file was written.
+        break;
+    }
+  }
+
+  /** Called by the plugin for the "on file save" trigger. */
+  onFileSaved(): void {
+    if (this.host.settings.trigger === "save") this.flush(true);
+  }
+
+  destroy(): void {
+    this.clearTimers();
+    this.host.unregisterObserver(this);
+  }
+
+  private scheduleFlush(includeCursorLines: boolean): void {
+    if (this.flushTimer !== null) window.clearTimeout(this.flushTimer);
+    // Views cannot be updated from inside an update cycle, so defer the dispatch.
+    this.flushTimer = window.setTimeout(() => {
+      this.flushTimer = null;
+      this.flush(includeCursorLines);
+    }, 0);
+  }
+
+  private restartDebounce(ms: number): void {
+    if (this.debounceTimer !== null) window.clearTimeout(this.debounceTimer);
+    this.debounceTimer = window.setTimeout(() => {
+      this.debounceTimer = null;
+      this.flush(true);
+    }, ms);
+  }
+
+  private clearTimers(): void {
+    if (this.flushTimer !== null) window.clearTimeout(this.flushTimer);
+    if (this.debounceTimer !== null) window.clearTimeout(this.debounceTimer);
+    this.flushTimer = this.debounceTimer = null;
+  }
+
+  /**
+   * Adds IDs to eligible tasks on dirty lines. With `includeCursorLines` false, lines
+   * that hold a cursor are skipped (the user may still be typing there).
+   */
+  flush(includeCursorLines: boolean): void {
+    const settings = this.host.settings;
+    if (!settings.autoGenerate || this.dirty.length === 0) return;
+    if (this.view.composing) {
+      this.scheduleFlush(includeCursorLines);
+      return;
+    }
+
+    const path = this.filePath;
+    if (!path || path !== this.initialPath || !isPathIncluded(path, settings)) {
+      this.dirty = [];
+      return;
+    }
+
+    const state = this.view.state;
+    const doc = state.doc;
+    const cursorLines = new Set(state.selection.ranges.map((r) => doc.lineAt(r.head).number));
+    const candidates = [...new Set(this.dirty.map((pos) => doc.lineAt(Math.min(pos, doc.length)).number))];
+    const ready = candidates.filter((n) => includeCursorLines || !cursorLines.has(n));
+    if (ready.length === 0) return;
+
+    // Keep lines dirty until the index is ready, so no ID is generated without a full collision check.
+    if (!this.host.isIndexReady()) return;
+
+    const keep = candidates.filter((n) => !ready.includes(n));
+    this.dirty = keep.map((n) => doc.line(n).from);
+
+    const tasksByLine = new Map(analyzeDocument(doc.toString()).tasks.map((t) => [t.line + 1, t]));
+    const changes: ChangeSpec[] = [];
+    for (const lineNo of ready) {
+      const task = tasksByLine.get(lineNo);
+      if (!task || !needsId(task, settings)) continue;
+      changes.push({ from: doc.line(lineNo).from + task.insertAt, insert: formatIdSuffix(this.host.nextId()) });
+    }
+    if (changes.length === 0) return;
+
+    // The default selection mapping keeps a cursor at the insertion point before the new text,
+    // so continued typing lands in the description, not after the ID.
+    this.view.dispatch({
+      changes,
+      annotations: [taskIdAnnotation.of(true), Transaction.userEvent.of("taskid"), isolateHistory.of("full")],
+    });
+  }
+}
+
+function isLocalEdit(tr: Transaction): boolean {
+  // Deliberately excludes undo/redo (so undoing an inserted ID sticks) and
+  // transactions without a user event (external reloads, sync, other plugins).
+  return tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("move");
+}
+
+export function createTaskObserver(host: ObserverHost): Extension {
+  return ViewPlugin.define((view) => new TaskObserver(view, host));
+}
