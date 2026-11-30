@@ -118,11 +118,16 @@ describe("TaskObserver", () => {
     // Switching files reloads the document in a transaction without a user event.
     current = fileB;
     observer.update(editor.replaceAll("- [ ] task b"));
-    observer.flush(true);
-
     expect(clearTimeout).toHaveBeenCalledWith(1);
     expect(observer.filePath).toBe("Work/b.md");
+
+    observer.flush(true);
     expect(editor.dispatched).toHaveLength(0);
+
+    // Edits made in the new file still get an ID.
+    observer.update(editor.type("!"));
+    observer.flush(true);
+    expect(editor.dispatched).toHaveLength(1);
   });
 
   it("handles a missing file without throwing or processing", () => {
