@@ -18,6 +18,8 @@ interface EditorHarness {
   type(text: string): ViewUpdate;
   /** Types at the given position and leaves the cursor behind the typed text. */
   typeAt(pos: number, text: string): ViewUpdate;
+  /** Deletes a range as a user edit. */
+  remove(from: number, to: number): ViewUpdate;
   /** The state that results from applying the observer's dispatched changes. */
   result(): EditorState;
   /** Applies a full-document replacement with no user event, like an external reload. */
@@ -89,6 +91,7 @@ function makeEditor(initialText: string, getFile: () => TFile | null): EditorHar
           userEvent: "input.type",
         }),
       ),
+    remove: (from, to) => apply(state.update({ changes: { from, to }, userEvent: "delete.backward" })),
     result: () => dispatched.reduce((s, spec) => s.update(spec as TransactionSpec).state, state),
     replaceAll: (text) => apply(state.update({ changes: { from: 0, to: state.doc.length, insert: text } })),
   };
@@ -204,5 +207,17 @@ describe("TaskObserver", () => {
     observer.flush(true);
 
     expect(editor.dispatched).toHaveLength(1);
+  });
+
+  it("tracks a line once after a deletion joins it with another", () => {
+    const file = makeFile("Work/note.md");
+    const editor = makeEditor("first", () => file);
+    const observer = new TaskObserver(editor.view, makeHost({ trigger: "save" }));
+
+    observer.update(editor.type("\nsecond"));
+    // Remove the line break, so the start of the second line ends up mid-line.
+    observer.update(editor.remove(5, 6));
+
+    expect((observer as unknown as { dirty: Set<number> }).dirty).toEqual(new Set([0]));
   });
 });

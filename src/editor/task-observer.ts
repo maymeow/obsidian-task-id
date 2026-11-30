@@ -34,7 +34,7 @@ export interface ObserverHost {
  */
 export class TaskObserver implements PluginValue {
   /** Positions (start of line) of locally edited lines in the current document. */
-  private dirty: number[] = [];
+  private dirty = new Set<number>();
   private debounceTimer: number | null = null;
   private flushTimer: number | null = null;
   /** Identity of the file currently open in this view. Renaming keeps the same TFile instance. */
@@ -65,7 +65,7 @@ export class TaskObserver implements PluginValue {
     const file = this.currentFile;
     if (file === this.file) return;
     this.clearTimers();
-    this.dirty = [];
+    this.dirty.clear();
     this.file = file;
   }
 
@@ -74,7 +74,7 @@ export class TaskObserver implements PluginValue {
 
     const settings = this.host.settings;
     if (!settings.autoGenerate) {
-      this.dirty = [];
+      this.dirty.clear();
       return;
     }
 
@@ -82,25 +82,24 @@ export class TaskObserver implements PluginValue {
     if (update.docChanged) {
       for (const tr of update.transactions) {
         if (!tr.docChanged) continue;
-        // A set, so repeated edits of one line cannot use up MAX_DIRTY_LINES.
-        const dirty = new Set(this.dirty.map((pos) => tr.changes.mapPos(pos, -1)));
-        this.dirty = [...dirty];
+        const doc = tr.state.doc;
+        // Back to line starts: a deletion can move a position into the middle of a line, and
+        // each line must be tracked once so repeats cannot use up MAX_DIRTY_LINES.
+        this.dirty = new Set(Array.from(this.dirty, (pos) => doc.lineAt(tr.changes.mapPos(pos, -1)).from));
         if (tr.annotation(taskIdAnnotation) || !isLocalEdit(tr)) continue;
         userEdited = true;
-        const doc = tr.state.doc;
         tr.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
           let line = doc.lineAt(fromB);
-          while (dirty.size < MAX_DIRTY_LINES) {
-            dirty.add(line.from);
+          while (this.dirty.size < MAX_DIRTY_LINES) {
+            this.dirty.add(line.from);
             if (line.to >= toB || line.number >= doc.lines) break;
             line = doc.line(line.number + 1);
           }
         });
-        this.dirty = [...dirty];
       }
     }
 
-    if (this.dirty.length === 0) return;
+    if (this.dirty.size === 0) return;
 
     switch (settings.trigger) {
       case "leave-line":
@@ -157,7 +156,7 @@ export class TaskObserver implements PluginValue {
     this.syncFile();
 
     const settings = this.host.settings;
-    if (!settings.autoGenerate || this.dirty.length === 0) return;
+    if (!settings.autoGenerate || this.dirty.size === 0) return;
     if (this.view.composing) {
       this.scheduleFlush(includeCursorLines);
       return;
@@ -165,14 +164,14 @@ export class TaskObserver implements PluginValue {
 
     const path = this.filePath;
     if (!path || !isPathIncluded(path, settings)) {
-      this.dirty = [];
+      this.dirty.clear();
       return;
     }
 
     const state = this.view.state;
     const doc = state.doc;
     const cursorLines = new Set(state.selection.ranges.map((r) => doc.lineAt(r.head).number));
-    const candidates = [...new Set(this.dirty.map((pos) => doc.lineAt(Math.min(pos, doc.length)).number))];
+    const candidates = [...new Set(Array.from(this.dirty, (pos) => doc.lineAt(Math.min(pos, doc.length)).number))];
     const ready = candidates.filter((n) => includeCursorLines || !cursorLines.has(n));
     if (ready.length === 0) return;
 
@@ -180,7 +179,7 @@ export class TaskObserver implements PluginValue {
     if (!this.host.isIndexReady()) return;
 
     const keep = candidates.filter((n) => !ready.includes(n));
-    this.dirty = keep.map((n) => doc.line(n).from);
+    this.dirty = new Set(keep.map((n) => doc.line(n).from));
 
     const tasksByLine = new Map(analyzeDocument(doc.toString()).tasks.map((t) => [t.line + 1, t]));
     const changes: ChangeSpec[] = [];
